@@ -14,6 +14,7 @@ import (
 	"github.com/zricethezav/gitleaks/v8/detect/codec"
 	"github.com/zricethezav/gitleaks/v8/logging"
 	"github.com/zricethezav/gitleaks/v8/regexp"
+	"github.com/zricethezav/gitleaks/v8/regexsafety"
 	"github.com/zricethezav/gitleaks/v8/report"
 	"github.com/zricethezav/gitleaks/v8/sources"
 
@@ -104,6 +105,13 @@ type Detector struct {
 	Reporter   report.Reporter
 
 	TotalBytes atomic.Uint64
+
+	// regexSafety performs static backtracking-risk detection and per-rule
+	// execution timeout isolation.
+	regexSafety *regexsafety.Manager
+
+	// safetyAnnounceOnce emits startup risk annotations once per configuration.
+	safetyAnnounceOnce sync.Once
 }
 
 // Fragment is an alias for sources.Fragment for backwards compatibility
@@ -119,7 +127,7 @@ func NewDetector(cfg config.Config) *Detector {
 // NewDetectorContext is the same as NewDetector but supports passing in a
 // context to use for timeouts
 func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
-	return &Detector{
+	d := &Detector{
 		commitMap:      make(map[string]bool),
 		gitleaksIgnore: make(map[string]struct{}),
 		findingMutex:   &sync.Mutex{},
@@ -129,6 +137,12 @@ func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
 		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(maps.Keys(cfg.Keywords)).Build(),
 		Sema:           semgroup.NewGroup(ctx, 40),
 	}
+	safetyOptions := regexsafety.DefaultOptions()
+	if cfg.RegexSafety != nil {
+		safetyOptions = *cfg.RegexSafety
+	}
+	d.ConfigureRegexSafety(safetyOptions)
+	return d
 }
 
 // NewDetectorDefaultConfig creates a new detector with the default config
@@ -289,6 +303,7 @@ func (d *Detector) DetectContext(ctx context.Context, fragment Fragment) []repor
 			return l.Logger()
 		}()
 	)
+	d.announceRegexSafety()
 
 	// check if filepath is allowed
 	if fragment.FilePath != "" {
@@ -393,7 +408,7 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 	if r.Path != nil {
 		if r.Regex == nil && len(encodedSegments) == 0 {
 			// Path _only_ rule
-			if r.Path.MatchString(fragment.FilePath) || (fragment.WindowsFilePath != "" && r.Path.MatchString(fragment.WindowsFilePath)) {
+			if d.rulePathMatches(logger, r, fragment) {
 				finding := report.Finding{
 					Commit:      fragment.CommitSHA,
 					RuleID:      r.RuleID,
@@ -416,7 +431,7 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 			// if path is set _and_ a regex is set, then we need to check both
 			// so if the path does not match, then we should return early and not
 			// consider the regex
-			if !(r.Path.MatchString(fragment.FilePath) || (fragment.WindowsFilePath != "" && r.Path.MatchString(fragment.WindowsFilePath))) {
+			if !d.rulePathMatches(logger, r, fragment) {
 				return findings
 			}
 		}
@@ -439,7 +454,10 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 		}
 	}
 
-	matches := r.Regex.FindAllStringIndex(currentRaw, -1)
+	matches, ok := d.findRuleMatches(logger, r, fragment, currentRaw)
+	if !ok {
+		return findings
+	}
 	if len(matches) == 0 {
 		return findings
 	}
@@ -447,9 +465,9 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 	// TODO profile this, probably should replace with something more efficient
 	newlineIndices := newLineRegexp.FindAllStringIndex(fragment.Raw, -1)
 
-	// use currentRaw instead of fragment.Raw since this represents the current
-	// decoding pass on the text
-	for _, matchIndex := range r.Regex.FindAllStringIndex(currentRaw, -1) {
+	// Use the single bounded execution result above instead of running the
+	// same regex a second time for every match.
+	for _, matchIndex := range matches {
 		// Extract secret from match
 		secret := strings.Trim(currentRaw[matchIndex[0]:matchIndex[1]], "\n")
 
@@ -520,7 +538,10 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 
 		// Set the value of |secret|, if the pattern contains at least one capture group.
 		// (The first element is the full match, hence we check >= 2.)
-		groups := r.Regex.FindStringSubmatch(finding.Secret)
+		groups, groupsOK := d.findStringSubmatch(logger, r, fragment, finding.Secret)
+		if !groupsOK {
+			return findings
+		}
 		if len(groups) >= 2 {
 			if r.SecretGroup > 0 {
 				if len(groups) <= r.SecretGroup {

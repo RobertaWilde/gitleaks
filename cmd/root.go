@@ -19,6 +19,7 @@ import (
 	"github.com/zricethezav/gitleaks/v8/detect"
 	"github.com/zricethezav/gitleaks/v8/logging"
 	"github.com/zricethezav/gitleaks/v8/regexp"
+	"github.com/zricethezav/gitleaks/v8/regexsafety"
 	"github.com/zricethezav/gitleaks/v8/report"
 	"github.com/zricethezav/gitleaks/v8/version"
 )
@@ -91,6 +92,10 @@ func init() {
 	rootCmd.PersistentFlags().Int("max-decode-depth", 5, "allow recursive decoding up to this depth")
 	rootCmd.PersistentFlags().Int("max-archive-depth", 0, "allow scanning into nested archives up to this depth (default \"0\", no archive traversal is done)")
 	rootCmd.PersistentFlags().Int("timeout", 0, "set a timeout for gitleaks commands in seconds (default \"0\", no timeout is set)")
+	rootCmd.PersistentFlags().Bool("regex-safety-enabled", true, "enable regex backtracking-risk detection and per-rule execution timeouts")
+	rootCmd.PersistentFlags().Duration("regex-rule-timeout", regexsafety.DefaultRuleTimeout, "maximum time for one regex execution per rule and fragment (0 disables the per-rule timeout)")
+	rootCmd.PersistentFlags().String("regex-risk-threshold", string(regexsafety.RiskHigh), "minimum backtracking risk level to isolate a rule: low, medium, or high")
+	rootCmd.PersistentFlags().String("regex-high-risk-action", string(regexsafety.ActionSkip), "action for rules at or above the risk threshold: skip, warn, or scan")
 
 	// Add diagnostics flags
 	rootCmd.PersistentFlags().String("diagnostics", "", "enable diagnostics (http OR comma-separated list: cpu,mem,trace). cpu=CPU prof, mem=memory prof, trace=exec tracing, http=serve via net/http/pprof")
@@ -405,6 +410,48 @@ func Detector(cmd *cobra.Command, cfg config.Config, source string) *detect.Dete
 		detector.Reporter = reporter
 	}
 
+	safetyOptions := regexsafety.DefaultOptions()
+	if detector.Config.RegexSafety != nil {
+		safetyOptions = *detector.Config.RegexSafety
+	}
+	if cmd.Flags().Changed("regex-safety-enabled") {
+		enabled, err := cmd.Flags().GetBool("regex-safety-enabled")
+		if err != nil {
+			logging.Fatal().Err(err).Send()
+		}
+		safetyOptions.Enabled = &enabled
+	}
+	if cmd.Flags().Changed("regex-rule-timeout") {
+		ruleTimeout, err := cmd.Flags().GetDuration("regex-rule-timeout")
+		if err != nil {
+			logging.Fatal().Err(err).Send()
+		}
+		safetyOptions.DefaultTimeout = ruleTimeout
+	}
+	if cmd.Flags().Changed("regex-risk-threshold") {
+		threshold, err := cmd.Flags().GetString("regex-risk-threshold")
+		if err != nil {
+			logging.Fatal().Err(err).Send()
+		}
+		level, err := regexsafety.ParseRiskLevel(threshold)
+		if err != nil {
+			logging.Fatal().Err(err).Send()
+		}
+		safetyOptions.RiskThreshold = level
+	}
+	if cmd.Flags().Changed("regex-high-risk-action") {
+		action, err := cmd.Flags().GetString("regex-high-risk-action")
+		if err != nil {
+			logging.Fatal().Err(err).Send()
+		}
+		parsedAction, err := regexsafety.ParseAction(action)
+		if err != nil {
+			logging.Fatal().Err(err).Send()
+		}
+		safetyOptions.HighRiskAction = parsedAction
+	}
+	detector.ConfigureRegexSafety(safetyOptions)
+
 	return detector
 }
 
@@ -459,6 +506,7 @@ func findingSummaryAndExit(detector *detect.Detector, findings []report.Finding,
 			logging.Warn().Msg("no leaks found in partial scan")
 		}
 	}
+	detector.LogRegexSafetySummary()
 
 	// write report if desired
 	if detector.Reporter != nil {

@@ -52,6 +52,10 @@ type Rule struct {
 	RequiredRules []*Required
 
 	SkipReport bool
+
+	// RegexSafety contains optional per-rule backtracking-risk and timeout overrides.
+	// Nil uses the global detector safety defaults.
+	RegexSafety *RegexSafetyRuleConfig
 }
 
 type Required struct {
@@ -100,6 +104,9 @@ func (r *Rule) Validate() error {
 		if err := allowlist.Validate(); err != nil {
 			return fmt.Errorf("%s: %w", r.RuleID, err)
 		}
+	}
+	if err := r.RegexSafety.Validate(r.RuleID); err != nil {
+		return err
 	}
 
 	r.validated = true

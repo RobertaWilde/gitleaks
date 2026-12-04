@@ -483,6 +483,34 @@ fragment = section of data gitleaks is looking at
 
 <details><summary>Some final quick thoughts on composite rules.</summary>This is an experimental feature! It's subject to change so don't go sellin' a new B2B SaaS feature built ontop of this feature. Scan type (git vs dir) based context is interesting. I'm monitoring the situation. Composite rules might not be super useful for git scans because gitleaks only looks at additions in the git history. It could be useful to scan non-additions in git history for `required` rules. Oh, right this is a readme, I'll shut up now.</details>
 
+#### Regex Safety and ReDoS Protection
+
+Gitleaks includes built-in protection against inefficient regular expressions that can cause catastrophic backtracking. Rule patterns are analyzed when configuration is loaded for high-risk structures such as nested variable-length quantifiers and overlapping alternation branches inside repeated groups. Rules at or above the configured risk threshold are isolated before matching and skipped for the rest of the scan.
+
+Each rule regex execution also has a per-rule timeout. If a rule exceeds the timeout, Gitleaks stops waiting for that execution, marks the rule as timed out, isolates it from subsequent fragments, and logs a warning containing the rule ID and reason. Isolated rules are annotated in logs with `regex_rule_risk_quarantined`, `regex_rule_timeout`, and the final `regex safety summary` event.
+
+The protection is enabled by default and existing configuration files continue to work without changes. The defaults isolate `high` risk rules and use a `2s` per-rule timeout:
+
+```toml
+[regexSafety]
+enabled = true
+riskThreshold = "high"        # low, medium, or high
+highRiskAction = "skip"       # skip, warn, or scan
+ruleTimeout = "2s"
+
+[[rules]]
+id = "custom-token"
+regex = '''token-[A-Za-z0-9_]{32}'''
+
+# Optional per-rule overrides.
+[rules.regexSafety]
+timeout = "100ms"
+riskThreshold = "high"
+action = "skip"
+```
+
+The same settings can be overridden from the command line with `--regex-safety-enabled`, `--regex-risk-threshold`, `--regex-high-risk-action`, and `--regex-rule-timeout` (use `0` to disable the execution timeout). Use `highRiskAction = "warn"` or `--regex-high-risk-action=warn` to keep scanning risky patterns while still logging annotations.
+
 #### gitleaks:allow
 
 If you are knowingly committing a test secret that gitleaks will catch you can add a `gitleaks:allow` comment to that line which will instruct gitleaks

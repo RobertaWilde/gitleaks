@@ -12,6 +12,7 @@ import (
 
 	"github.com/zricethezav/gitleaks/v8/logging"
 	"github.com/zricethezav/gitleaks/v8/regexp"
+	"github.com/zricethezav/gitleaks/v8/regexsafety"
 	"github.com/zricethezav/gitleaks/v8/version"
 )
 
@@ -50,7 +51,13 @@ type ViperConfig struct {
 		Allowlists []*viperRuleAllowlist
 		Required   []*viperRequired
 		SkipReport bool
+
+		RegexSafety           *viperRuleRegexSafety `mapstructure:"regexSafety"`
+		RegexSafetySnake      *viperRuleRegexSafety `mapstructure:"regex_safety"`
+		viperRuleSafetyFields `mapstructure:",squash"`
 	}
+	RegexSafety      *viperRegexSafetyConfig `mapstructure:"regexSafety"`
+	RegexSafetySnake *viperRegexSafetyConfig `mapstructure:"regex_safety"`
 	// Deprecated: this is a shim for backwards-compatibility.
 	// TODO: Remove this in 9.x.
 	AllowList *viperGlobalAllowlist
@@ -95,6 +102,10 @@ type Config struct {
 	OrderedRules []string
 	Allowlists   []*Allowlist
 	MinVersion   string
+
+	// RegexSafety contains global regex risk and timeout settings. A nil value
+	// means the detector uses its built-in defaults.
+	RegexSafety *regexsafety.Options
 }
 
 // Extend is a struct that allows users to define how they want their
@@ -113,6 +124,11 @@ func (vc *ViperConfig) Translate() (Config, error) {
 		rulesMap       = make(map[string]Rule)
 		ruleAllowlists = make(map[string][]*Allowlist)
 	)
+
+	safetyOptions, err := mergeViperRegexSafety(vc.RegexSafetySnake, vc.RegexSafety)
+	if err != nil {
+		return Config{}, err
+	}
 
 	// Validate individual rules.
 	for _, vr := range vc.Rules {
@@ -148,6 +164,11 @@ func (vc *ViperConfig) Translate() (Config, error) {
 			Keywords:    vr.Keywords,
 			Tags:        vr.Tags,
 			SkipReport:  vr.SkipReport,
+		}
+		cr.RegexSafety = vr.RegexSafety.toRuleConfig(&vr.viperRuleSafetyFields)
+		if vr.RegexSafetySnake != nil {
+			snakeSafety := vr.RegexSafetySnake.toRuleConfig(&vr.viperRuleSafetyFields)
+			cr.RegexSafety = mergeRegexSafetyRuleConfigs(cr.RegexSafety, snakeSafety)
 		}
 
 		// Parse the rule allowlists, including the older format for backwards compatibility.
@@ -202,6 +223,7 @@ func (vc *ViperConfig) Translate() (Config, error) {
 		Keywords:     keywords,
 		OrderedRules: orderedRules,
 		MinVersion:   vc.MinVersion,
+		RegexSafety:  safetyOptions,
 	}
 
 	if extendDepth > 0 {
@@ -472,6 +494,9 @@ func (c *Config) extend(extensionConfig Config) {
 			if currentRule.Path != nil {
 				baseRule.Path = currentRule.Path
 			}
+			if currentRule.RegexSafety != nil {
+				baseRule.RegexSafety = currentRule.RegexSafety
+			}
 			baseRule.Tags = append(baseRule.Tags, currentRule.Tags...)
 			baseRule.Keywords = append(baseRule.Keywords, currentRule.Keywords...)
 			baseRule.Allowlists = append(baseRule.Allowlists, currentRule.Allowlists...)
@@ -485,6 +510,9 @@ func (c *Config) extend(extensionConfig Config) {
 
 	// append allowlists, not attempting to merge
 	c.Allowlists = append(c.Allowlists, extensionConfig.Allowlists...)
+	if c.RegexSafety == nil {
+		c.RegexSafety = extensionConfig.RegexSafety
+	}
 
 	// sort to keep extended rules in order
 	sort.Strings(c.OrderedRules)
