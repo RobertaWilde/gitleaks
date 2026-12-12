@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid82204",
+  "B": "/home/dev/feedback/uid82204",
+  "sha": "9b5215e56dd46834c37f623ef27b43f078353333",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "gitleaks",
+    "repo": "gitleaks",
+    "sha": "9b5215e56dd46834c37f623ef27b43f078353333"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "gitleaks",
+    "cloneUrl": "https://github.com/RobertaWilde/gitleaks.git"
+  },
+  "at": "2026-12-12T00:02:32.069Z"
+}

@@ -50,6 +50,24 @@ func GenerateSemiGenericRegex(identifiers []string, secretRegex string, isCaseIn
 	return regexp.MustCompile(sb.String())
 }
 
+// GenerateDirectLabelRegex builds a credential pattern whose identifier
+// alternation starts at the localized label itself. Callers must include the
+// supported capitalization variants directly in identifiers.
+func GenerateDirectLabelRegex(identifiers []string, secretRegex string, enableCaseInsensitive bool) *regexp.Regexp {
+	var sb strings.Builder
+	if enableCaseInsensitive {
+		sb.WriteString(caseInsensitive)
+	}
+	sb.WriteString("(?:")
+	sb.WriteString(strings.Join(identifiers, "|"))
+	sb.WriteString(identifierSuffix)
+	sb.WriteString(operator)
+	sb.WriteString(secretPrefix)
+	sb.WriteString(secretRegex)
+	sb.WriteString(secretSuffix)
+	return regexp.MustCompile(sb.String())
+}
+
 func MergeRegexps(regexps ...*regexp.Regexp) *regexp.Regexp {
 	patterns := make([]string, len(regexps))
 

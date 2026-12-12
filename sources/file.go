@@ -129,11 +129,15 @@ func (s *File) extractorFragments(ctx context.Context, extractor archives.Extrac
 			return nil
 		}
 
+		outerPaths := make([]string, 0, len(s.outerPaths)+1)
+		outerPaths = append(outerPaths, s.outerPaths...)
+		outerPaths = append(outerPaths, filepath.ToSlash(s.Path))
+
 		file := &File{
 			Content:         innerReader,
 			Path:            path,
 			Symlink:         s.Symlink,
-			outerPaths:      append(s.outerPaths, filepath.ToSlash(s.Path)),
+			outerPaths:      outerPaths,
 			MaxArchiveDepth: s.MaxArchiveDepth,
 			archiveDepth:    s.archiveDepth + 1,
 		}
@@ -197,13 +201,11 @@ func (s *File) fileFragments(ctx context.Context, reader *bufio.Reader, yield Fr
 						fragment,
 						fmt.Errorf("could not read file: could not determine type: %w", err),
 					)
-				} else if mimetype.MIME.Type == "application" {
+				} else {
 					logging.Debug().
 						Str("mime_type", mimetype.MIME.Value).
 						Str("path", s.FullPath()).
-						Msgf("skipping binary file")
-
-					return nil
+						Msg("scanning textual strings from content")
 				}
 			}
 
@@ -216,7 +218,8 @@ func (s *File) fileFragments(ctx context.Context, reader *bufio.Reader, yield Fr
 				)
 			}
 
-			fragment.Raw = peekBuf.String()
+			scanContent := NormalizeScanContent(peekBuf.Bytes())
+			fragment.Raw = scanContent.Text
 			fragment.Bytes = peekBuf.Bytes()
 			fragment.StartLine = totalLines + 1
 

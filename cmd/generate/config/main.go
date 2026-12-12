@@ -250,6 +250,7 @@ func main() {
 		rules.GenericCredential(),
 		rules.InfracostAPIToken(),
 	}
+	configRules = append(configRules, rules.MultilingualCredentials()...)
 
 	// ensure rules have unique ids
 	ruleLookUp := make(map[string]config.Rule, len(configRules))
